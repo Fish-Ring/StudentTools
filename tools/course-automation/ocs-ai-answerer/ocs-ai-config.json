@@ -1,0 +1,46 @@
+[
+    {
+        "_comment": "轻量高速，单题独立秒答，适合批量刷题。无历史记忆，temperature=0.2。",
+        "contentType": "json",
+        "data": {
+            "max_tokens": 300,
+            "messages": {
+                "handler": "return (env) => {\n  const isMultiple = env.type === 'multiple';\n  const multipleForce = isMultiple ? '\\n【强制】本题是多选题，你必须输出所有正确选项的字母，用#连接（例如：A#C#D）。禁止只输出一个字母。\\n' : '';\n  const prompt = `请严格按以下规则输出答案，不要输出任何解释、标点、空格、前缀或换行：\n题目类型：${env.type || '未知'}\n题目：${env.title}\n${env.options ? '选项：' + env.options.replace(/\\n/g, ' ') : ''}\n${multipleForce}\n【多选题特殊规则】\n- 如果题目中包含\"哪些\"、\"多选\"、\"正确的有\"、\"错误的是\"、\"属于\"、\"包括\"等词语，或者存在多个正确选项，你必须输出所有正确选项的字母，用#连接（例如：A#C#D）。\n- 即使你只找到一个正确选项，也只需输出那个字母（不加#）。\n- 禁止输出\"A、C\"或\"A C\"等格式，必须使用\"A#C\"。\n- 如果你认为本题只有一个正确选项，请只输出该字母。\n\n输出规则：\n- 单选题：直接输出单个大写字母（例如：A）\n- 多选题：直接输出多个大写字母，用#连接（例如：A#C#D）\n- 判断题：直接输出\"正确\"或\"错误\"（不含引号）\n- 填空题：直接输出答案内容，不超过50字\n- 简答题：直接输出核心答案，不超过100字\n- 若无法确定，输出\"无法确定\"\n\n现在请直接输出答案：`;\n  \n  return [\n    { role: \"system\", content: \"你是一个纯答案输出机器。必须严格遵守用户的输出格式，不输出任何额外字符（包括句号、逗号、空格、换行、解释性文字、'答案：'等前缀）。你的全部输出仅包含答案本身。\" },\n    { role: \"user\", content: prompt }\n  ];\n}"
+            },
+            "model": "gpt-4o-mini",
+            "temperature": 0.2
+        },
+        "handler": "return (res, env) => {\n  try {\n    if (!res || !res.choices || res.choices.length === 0) {\n      return ['API返回无有效答案', undefined];\n    }\n    let content = res.choices[0].message.content.trim();\n    if (content.includes('#')) {\n      const parts = content.split('#');\n      const letters = parts.map(p => p.trim().match(/[A-Z]/)?.[0]).filter(Boolean);\n      if (letters.length > 1) return [undefined, letters.join('#')];\n    }\n    const splitMatch = content.match(/[A-Z]\\s*[\\s,、]+\\s*[A-Z]/);\n    if (splitMatch) {\n      const letters = content.match(/[A-Z]/g);\n      if (letters && letters.length > 1) return [undefined, letters.join('#')];\n    }\n    if (content.includes('正确') || content.includes('错误')) {\n      return [undefined, content.includes('正确') ? '正确' : '错误'];\n    }\n    const singleMatch = content.match(/[A-Z]/);\n    if (singleMatch) return [undefined, singleMatch[0]];\n    return [undefined, content.substring(0, 200)];\n  } catch (error) {\n    return ['解析答案时出错', undefined];\n  }\n}",
+        "headers": {
+            "Authorization": "Bearer YOUR_API_KEY_HERE",
+            "Content-Type": "application/json"
+        },
+        "homepage": "https://platform.openai.com/",
+        "method": "post",
+        "name": "AI快速答题",
+        "type": "GM_xmlhttpRequest",
+        "url": "https://api.openai.com/v1/chat/completions"
+    },
+    {
+        "_comment": "支持多轮对话历史（最多10轮），实现跨题逻辑推理。适合关联题、简答/填空题。temperature=0.3。",
+        "contentType": "json",
+        "data": {
+            "max_tokens": 500,
+            "messages": {
+                "handler": "return (env) => {\n  const HISTORY_KEY = '__ocs_ai_conversationHistory';\n  if (!window[HISTORY_KEY]) {\n    window[HISTORY_KEY] = [\n      { role: \"system\", content: \"你是一个专业的答题助手，你需要严格遵循用户指定的输出格式。你的全部输出必须仅为答案本身，不要添加任何额外文字、标点或格式符号（如'答案：'、'正确选项是'、句号、换行等）。\" }\n    ];\n  }\n  const MAX_HISTORY_TURNS = 10;\n  if (window[HISTORY_KEY].length > 1 + MAX_HISTORY_TURNS * 2) {\n    const startIndex = window[HISTORY_KEY].length - (MAX_HISTORY_TURNS * 2);\n    window[HISTORY_KEY] = [\n      window[HISTORY_KEY][0],\n      ...window[HISTORY_KEY].slice(startIndex)\n    ];\n  }\n  const isMultiple = env.type === 'multiple';\n  const multipleForce = isMultiple ? '\\n【强制】本题是多选题，你必须输出所有正确选项的字母，用#连接（例如：A#C#F）。禁止只输出一个字母。\\n' : '';\n  const prompt = `请严格按规则输出答案，不得输出任何多余内容（包括解释、标点、空格、前缀或换行）。\n题目类型：${env.type || '未知'}\n题目：${env.title}\n${env.options ? '选项：' + env.options.replace(/\\n/g, ' ') : ''}\n${multipleForce}\n【多选题特殊规则】\n- 如果题目中包含\"哪些\"、\"多选\"、\"正确的有\"、\"错误的是\"、\"属于\"、\"包括\"等词语，或者存在多个正确选项，你必须输出所有正确选项的字母，用#连接（例如：A#C#F）。\n- 即使你只找到一个正确选项，也只需输出那个字母（不加#）。\n- 禁止输出\"A、C\"或\"A C\"等格式，必须使用\"A#C\"。\n- 如果你认为本题只有一个正确选项，请只输出该字母。\n\n输出规则：\n- 单选题：单个大写字母（如：B）\n- 多选题：多个大写字母用#连接（如：A#C#F）\n- 判断题：正确 或 错误\n- 填空题：直接填写核心答案，不超过80字\n- 简答题：简明扼要给出核心答案，不超过150字\n- 计算题：直接给出最终计算结果，可带单位\n- 若不确定，输出\"无法确定\"\n\n请基于对话历史（如有）推理后，直接输出答案：`;\n  const currentUserMessage = { role: \"user\", content: prompt };\n  const messagesToSend = [...window[HISTORY_KEY], currentUserMessage];\n  window.__ocs_ai_pendingQuestion = { env, prompt };\n  return messagesToSend;\n}"
+            },
+            "model": "gpt-4o-mini",
+            "temperature": 0.3
+        },
+        "handler": "return (res, env) => {\n  try {\n    if (!res || !res.choices || res.choices.length === 0) {\n      return ['API返回无有效答案', undefined];\n    }\n    let content = res.choices[0].message.content.trim();\n    if (window.__ocs_ai_pendingQuestion) {\n      const { prompt } = window.__ocs_ai_pendingQuestion;\n      const HISTORY_KEY = '__ocs_ai_conversationHistory';\n      if (!window[HISTORY_KEY]) window[HISTORY_KEY] = [];\n      window[HISTORY_KEY].push({ role: \"user\", content: prompt });\n      window[HISTORY_KEY].push({ role: \"assistant\", content: content });\n      delete window.__ocs_ai_pendingQuestion;\n    }\n    if (content.includes('#')) {\n      const parts = content.split('#');\n      const letters = parts.map(p => p.trim().match(/[A-Z]/)?.[0]).filter(Boolean);\n      if (letters.length > 1) return [undefined, letters.join('#')];\n    }\n    const splitMatch = content.match(/[A-Z]\\s*[\\s,、]+\\s*[A-Z]/);\n    if (splitMatch) {\n      const letters = content.match(/[A-Z]/g);\n      if (letters && letters.length > 1) return [undefined, letters.join('#')];\n    }\n    if (content.includes('正确') || content.includes('错误')) {\n      return [undefined, content.includes('正确') ? '正确' : '错误'];\n    }\n    const singleMatch = content.match(/[A-Z]/);\n    if (singleMatch) return [undefined, singleMatch[0]];\n    return [undefined, content.substring(0, 300)];\n  } catch (error) {\n    return ['处理过程发生错误', undefined];\n  }\n}",
+        "headers": {
+            "Authorization": "Bearer YOUR_API_KEY_HERE",
+            "Content-Type": "application/json"
+        },
+        "homepage": "https://platform.openai.com/",
+        "method": "post",
+        "name": "AI上下文增强答题",
+        "type": "GM_xmlhttpRequest",
+        "url": "https://api.openai.com/v1/chat/completions"
+    }
+]
